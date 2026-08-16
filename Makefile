@@ -46,6 +46,12 @@ reset:
 	./scripts/setup-infra.sh --reset
 
 run:
+	@echo "compiling"
+	# Compiling explicitly, in the foreground, means a compile error shows up
+	# right here and now, in normal Maven output — not buried inside the
+	# backgrounded 'spring-boot:run' process below, where 'demo's wait loop
+	# would only notice it indirectly after a 30s timeout.
+	mvn -q compile
 	@echo "starting the app in the background via 'mvn spring-boot:run', logging to app.log"
 	# --logging.file.name tells Spring Boot's own Logback config to write
 	# directly to app.log, bypassing Maven's console-output handling entirely.
