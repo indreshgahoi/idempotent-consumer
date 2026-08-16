@@ -5,4 +5,5 @@ target/
 .vscode/
 app.log
 app.pid
+mvn.log
 .localstack/
