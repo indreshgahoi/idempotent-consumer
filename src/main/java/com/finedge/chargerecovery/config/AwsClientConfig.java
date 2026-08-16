@@ -19,7 +19,7 @@ import java.net.URI;
  * works unmodified in a real deployment.
  */
 @Configuration
-public class AwsClientConfig {
+public class  AwsClientConfig {
 
     @Bean
     public DynamoDbClient dynamoDbClient(@Value("${app.aws.endpoint:}") String endpoint,

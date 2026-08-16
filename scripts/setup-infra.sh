@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 # Ensures LocalStack is running, then creates the DynamoDB idempotency table
 # and the SQS main+DLQ queues in it.
+#
+#   --reset   destructive: drop and recreate the table, and purge both
+#             queues, so this run starts from a genuinely clean slate.
+#             Without it, setup-infra.sh is safe to re-run any time —
+#             existing table/queues are left as-is.
 set -euo pipefail
+
+RESET=false
+for arg in "$@"; do
+  case "$arg" in
+    --reset) RESET=true ;;
+    *) echo "unknown flag: $arg" >&2; exit 1 ;;
+  esac
+done
 
 ENDPOINT="${AWS_ENDPOINT_URL:-http://localhost:4566}"
 REGION="${AWS_REGION:-us-east-1}"
@@ -61,6 +74,15 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
+if [ "$RESET" = true ] && "${AWSLOCAL[@]}" dynamodb describe-table --table-name idempotency >/dev/null 2>&1; then
+  echo "==> --reset: dropping table 'idempotency'"
+  "${AWSLOCAL[@]}" dynamodb delete-table --table-name idempotency >/dev/null
+  for _ in $(seq 1 30); do
+    "${AWSLOCAL[@]}" dynamodb describe-table --table-name idempotency >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+fi
+
 echo "==> creating DynamoDB table: idempotency"
 # describe-then-create has the same TOCTOU race this whole repo exists to warn
 # about: two concurrent runs of this script (or this run racing 'make up')
@@ -96,7 +118,13 @@ cat > "$ATTR_FILE" <<JSON
   "RedrivePolicy": "{\"deadLetterTargetArn\":\"$DLQ_ARN\",\"maxReceiveCount\":\"3\"}"
 }
 JSON
-"${AWSLOCAL[@]}" sqs create-queue --queue-name charge-due-events --attributes "file://$ATTR_FILE" >/dev/null
+MAIN_QUEUE_URL=$("${AWSLOCAL[@]}" sqs create-queue --queue-name charge-due-events --attributes "file://$ATTR_FILE" --query QueueUrl --output text)
+
+if [ "$RESET" = true ]; then
+  echo "==> --reset: purging both queues"
+  "${AWSLOCAL[@]}" sqs purge-queue --queue-url "$DLQ_URL" >/dev/null 2>&1 || true
+  "${AWSLOCAL[@]}" sqs purge-queue --queue-url "$MAIN_QUEUE_URL" >/dev/null 2>&1 || true
+fi
 
 echo "==> infra ready:"
 "${AWSLOCAL[@]}" dynamodb list-tables --output text

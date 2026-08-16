@@ -106,6 +106,10 @@ One more honest edge, by design rather than oversight: a debit that succeeds but
 
 Finally: the idempotency key is the business `chargeId` from the billing system, **never** the SQS `messageId`. The messageId is a transport artifact — it's different on every redelivery and every producer retry, so keying on it would defeat deduplication entirely. `chargeId` identifies the business fact ("this charge is owed"), which is the granularity "don't do this twice" actually needs.
 
+### Why `demo` resets state
+
+An earlier version of `verify` compared the current run's debit log against a DynamoDB table that silently accumulated keys across every previous run. By the third run it failed with a phantom "duplicate debit" — the dedup itself was fine, the harness just wasn't hermetic, so an ever-growing table eventually looked like an ever-growing failure. The general lesson: a verification script that isn't scoped to its own run will eventually cry wolf, and a check that cries wolf gets deleted, not trusted. `make demo` resets first so the claim it makes is actually true. `infra` stays non-destructive on purpose, for when you want state to persist across runs — watching the 14-day TTL horizon actually expire, for instance.
+
 ## Why Spring Cloud AWS for the SQS side
 
 The DynamoDB adapter talks to the SDK directly — full control over `ConditionExpression` matters there, and there's no listener lifecycle to manage. For SQS, this repo uses **Spring Cloud AWS's `@SqsListener`** rather than hand-rolling a polling loop on the raw SDK client:
@@ -128,31 +132,52 @@ The domain package has zero Spring or AWS imports — every dependency it needs 
 
 ## Quickstart
 
-Requires Docker, Java 21, and Maven.
+Requires Docker, Java 21, Maven, and (optionally) `awslocal`.
 
 ```bash
-make up infra run
+make demo
 ```
 
-This starts LocalStack, creates the `idempotency` table and the `charge-due-events` / `charge-due-events-dlq` queues, then starts the app in the background (logging to `app.log`). `scripts/setup-infra.sh` also works standalone — if LocalStack isn't already reachable it starts the same container itself via `docker run`, so `./scripts/setup-infra.sh` alone (without `make up`) is enough on a fresh checkout.
+`demo` is the whole proof in one command: it stops any app run already in progress, starts LocalStack, resets the `idempotency` table and both queues to a clean slate, builds and runs the app, sends 20 charges with ~30% resent under the same `chargeId` to simulate redelivery, and verifies every `chargeId` was debited exactly once. It's hermetic — **`make demo && make demo` passes back-to-back** — because it resets state before it ever sends a message, rather than assuming the table is already empty.
+
+### Watch it live
+
+In one terminal:
+
+```bash
+tail -f app.log
+```
+
+In a second terminal, drive the already-running app manually:
 
 ```bash
 make send ARGS="--count 20 --duplicate-rate 0.3"
 make verify
 ```
 
-`send` publishes 20 charges and re-sends ~30% of them under the same `chargeId` to simulate redelivery. `verify` scans the idempotency table and cross-checks it against the app's debit log — it fails loudly if any `chargeId` was ever debited more than once.
+### Make targets
+
+| Target | Does |
+|---|---|
+| `demo` | Full hermetic run: stop app → `up` → `reset` → `run` → send 20 charges (30% duplicated) → `verify` |
+| `up` | Start LocalStack via docker-compose. Non-destructive — a no-op if it's already running |
+| `infra` | Create the `idempotency` table and both queues **if missing**. Non-destructive, safe to re-run any time |
+| `reset` | **Destructive** — drop and recreate the table, purge both queues, so the next run starts clean |
+| `run` | Build the jar and start the app in the background, logging to `app.log` |
+| `send` | Send `ChargeDueEvent`s; flags pass through via `ARGS`, e.g. `ARGS="--count 20 --duplicate-rate 0.3"` |
+| `verify` | Scan the table and cross-check it against `app.log`; fails loudly if any `chargeId` was ever debited twice |
+| `down` | Stop the app and tear down LocalStack |
 
 ```bash
-make down     # stop the app and tear down LocalStack
 make test     # unit + concurrency tests, no Docker needed
 mvn verify    # adds the Testcontainers LocalStack integration test (needs Docker)
 ```
 
-To send one specific charge (e.g. to watch a single redelivery by hand):
+To send one specific charge by hand (e.g. to watch a single redelivery), or to reset infra without going through `make`:
 
 ```bash
 ./scripts/send-messages.sh --charge-id my-test-charge-1
+./scripts/setup-infra.sh --reset
 ```
 
 ## Tests
