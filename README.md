@@ -110,6 +110,8 @@ Finally: the idempotency key is the business `chargeId` from the billing system,
 
 An earlier version of `verify` compared the current run's debit log against a DynamoDB table that silently accumulated keys across every previous run. By the third run it failed with a phantom "duplicate debit" — the dedup itself was fine, the harness just wasn't hermetic, so an ever-growing table eventually looked like an ever-growing failure. The general lesson: a verification script that isn't scoped to its own run will eventually cry wolf, and a check that cries wolf gets deleted, not trusted. `make demo` resets first so the claim it makes is actually true. `infra` stays non-destructive on purpose, for when you want state to persist across runs — watching the 14-day TTL horizon actually expire, for instance.
 
+A related, still-open oddity: under `mvn spring-boot:run`, Logback's file appender has been observed to silently stop writing to `app.log` partway through a run — the JVM keeps working correctly (DynamoDB ends up fully consistent), the file just stops receiving new bytes. Root cause isn't nailed down yet. Because of that, `demo`'s wait condition and `verify`'s pass/fail gate both poll DynamoDB directly rather than trusting the log; `verify` still cross-checks `app.log` as a secondary signal, but a shortfall there is a warning, not a failure, precisely because the log has been seen to under-report a run that DynamoDB confirms was correct.
+
 ## Why Spring Cloud AWS for the SQS side
 
 The DynamoDB adapter talks to the SDK directly — full control over `ConditionExpression` matters there, and there's no listener lifecycle to manage. For SQS, this repo uses **Spring Cloud AWS's `@SqsListener`** rather than hand-rolling a polling loop on the raw SDK client:

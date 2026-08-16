@@ -28,8 +28,22 @@ demo:
 	echo "app didn't start within 30s — last 40 lines of app.log:" >&2; tail -40 app.log >&2; exit 1
 	./scripts/send-messages.sh --count 20 --duplicate-rate 0.3
 	@echo "waiting for all 20 charges to be processed..."
-	@until [ "$$(grep -c 'CORE-BANKING DEBIT' app.log 2>/dev/null || echo 0)" -ge 20 ]; do sleep 0.5; done
-	@sleep 3
+	# Polls DynamoDB directly rather than grepping app.log for debit lines:
+	# Logback's file appender has been observed to silently stop writing
+	# mid-run in this environment (JVM keeps working correctly, the file
+	# just stops getting new bytes) — DynamoDB is the authoritative state
+	# this whole pattern is built around, so it's what the wait condition
+	# should actually trust.
+	@export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1; \
+	for i in $$(seq 1 120); do \
+		n=$$(aws --endpoint-url=http://localhost:4566 dynamodb scan --table-name idempotency --select COUNT \
+			--filter-expression '#s = :d' --expression-attribute-names '{"#s":"state"}' \
+			--expression-attribute-values '{":d":{"S":"DONE"}}' --output json 2>/dev/null | jq -r '.Count // 0' 2>/dev/null); \
+		[ "$${n:-0}" -ge 20 ] 2>/dev/null && exit 0; \
+		kill -0 "$$(cat app.pid)" 2>/dev/null || { echo "app process died — last 40 lines of app.log:" >&2; tail -40 app.log >&2; exit 1; }; \
+		sleep 0.5; \
+	done; \
+	echo "charges didn't finish processing within 60s — last 40 lines of app.log:" >&2; tail -40 app.log >&2; exit 1
 	$(MAKE) verify
 	@echo "=== demo passed: every chargeId debited exactly once ==="
 
