@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Creates the DynamoDB idempotency table and the SQS main+DLQ queues in LocalStack.
+# Ensures LocalStack is running, then creates the DynamoDB idempotency table
+# and the SQS main+DLQ queues in it.
 set -euo pipefail
 
 ENDPOINT="${AWS_ENDPOINT_URL:-http://localhost:4566}"
 REGION="${AWS_REGION:-us-east-1}"
+CONTAINER_NAME="idempotent-consumer-localstack"
+LOCALSTACK_IMAGE="localstack/localstack:3.7"
 export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
 export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
 export AWS_DEFAULT_REGION="$REGION"
@@ -15,6 +18,36 @@ if command -v awslocal >/dev/null 2>&1 && awslocal --version >/dev/null 2>&1; th
 else
   AWSLOCAL=(aws --endpoint-url="$ENDPOINT")
 fi
+
+# This script is meant to work standalone (not just after `make up`), so it
+# starts LocalStack itself if nothing is listening yet. Same container name
+# and settings as docker-compose.yml, so whichever of the two starts it
+# first "owns" it and the other just reuses it — no port conflict.
+ensure_localstack_running() {
+  if curl -sf "$ENDPOINT/_localstack/health" >/dev/null 2>&1; then
+    return
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "note: LocalStack isn't reachable at $ENDPOINT and docker isn't on PATH; assuming you're managing it yourself." >&2
+    return
+  fi
+  if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    echo "==> starting existing LocalStack container: $CONTAINER_NAME"
+    docker start "$CONTAINER_NAME" >/dev/null
+  else
+    echo "==> LocalStack not running; starting it via 'docker run' ($LOCALSTACK_IMAGE)"
+    docker run -d \
+      --name "$CONTAINER_NAME" \
+      -p 4566:4566 \
+      -e SERVICES=dynamodb,sqs \
+      -e DEFAULT_REGION="$REGION" \
+      -e AWS_ACCESS_KEY_ID=test \
+      -e AWS_SECRET_ACCESS_KEY=test \
+      "$LOCALSTACK_IMAGE" >/dev/null
+  fi
+}
+
+ensure_localstack_running
 
 echo "==> waiting for LocalStack at $ENDPOINT ..."
 for _ in $(seq 1 60); do

@@ -134,7 +134,7 @@ Requires Docker, Java 21, and Maven.
 make up infra run
 ```
 
-This starts LocalStack, creates the `idempotency` table and the `charge-due-events` / `charge-due-events-dlq` queues, then starts the app in the background (logging to `app.log`).
+This starts LocalStack, creates the `idempotency` table and the `charge-due-events` / `charge-due-events-dlq` queues, then starts the app in the background (logging to `app.log`). `scripts/setup-infra.sh` also works standalone — if LocalStack isn't already reachable it starts the same container itself via `docker run`, so `./scripts/setup-infra.sh` alone (without `make up`) is enough on a fresh checkout.
 
 ```bash
 make send ARGS="--count 20 --duplicate-rate 0.3"

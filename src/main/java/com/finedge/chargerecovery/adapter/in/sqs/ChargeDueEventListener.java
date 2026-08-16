@@ -45,6 +45,12 @@ class ChargeDueEventListener {
         switch (outcome) {
             case PROCESSED, DUPLICATE -> acknowledgement.acknowledge();
             case IN_FLIGHT -> log.debug("chargeId={} in flight; leaving unacked for redelivery", event.chargeId());
+            // Forwarded explicitly rather than left to redrive: FAILED means the domain
+            // already knows the failure is permanent (AccountDebitPort only throws for
+            // non-retryable failures), and the idempotency store blocks any redelivery
+            // from re-attempting the debit regardless. Leaving it unacked would just
+            // delay DLQ visibility by maxReceiveCount more redelivery cycles for a
+            // failure that was already certain on the first attempt.
             case FAILED -> {
                 dlqForwarder.forward(rawBody);
                 acknowledgement.acknowledge();
