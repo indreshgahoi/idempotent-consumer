@@ -10,6 +10,10 @@ LOCALSTACK_IMAGE="localstack/localstack:3.7"
 export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
 export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
 export AWS_DEFAULT_REGION="$REGION"
+# Force output format explicitly rather than trusting the invoker's ~/.aws/config —
+# an invalid value there (e.g. case-sensitive "JSON" instead of "json") breaks
+# every AWS CLI call in this script that doesn't pass --output itself.
+export AWS_DEFAULT_OUTPUT=json
 
 # `awslocal` is nicer when it works, but it's just `aws --endpoint-url=...` under the
 # hood — fall back to that directly so this script doesn't depend on it being installed.
@@ -58,14 +62,20 @@ for _ in $(seq 1 60); do
 done
 
 echo "==> creating DynamoDB table: idempotency"
-if ! "${AWSLOCAL[@]}" dynamodb describe-table --table-name idempotency >/dev/null 2>&1; then
+# describe-then-create has the same TOCTOU race this whole repo exists to warn
+# about: two concurrent runs of this script (or this run racing 'make up')
+# can both see "doesn't exist" and both call create-table. Tolerate that
+# instead of aborting — the table ending up created is all that matters.
+if "${AWSLOCAL[@]}" dynamodb describe-table --table-name idempotency >/dev/null 2>&1; then
+  echo "    (already exists)"
+else
   "${AWSLOCAL[@]}" dynamodb create-table \
     --table-name idempotency \
     --attribute-definitions AttributeName=pk,AttributeType=S \
     --key-schema AttributeName=pk,KeyType=HASH \
-    --billing-mode PAY_PER_REQUEST >/dev/null
-else
-  echo "    (already exists)"
+    --billing-mode PAY_PER_REQUEST >/dev/null 2>&1 || \
+    "${AWSLOCAL[@]}" dynamodb describe-table --table-name idempotency >/dev/null 2>&1 || \
+    { echo "failed to create or confirm table 'idempotency'" >&2; exit 1; }
 fi
 
 echo "==> enabling TTL on attribute 'ttl' (14-day dedup horizon)"
