@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: idempotent-consumer
+  cloud:
+    aws:
+      region:
+        static: ${app.aws.region}
+      credentials:
+        access-key: test
+        secret-key: test
+      sqs:
+        endpoint: ${app.aws.endpoint:}
+
+app:
+  aws:
+    # LocalStack by default; unset (blank) to fall back to the real AWS credential/region chain.
+    endpoint: http://localhost:4566
+    region: us-east-1
+  dynamodb:
+    table: idempotency
+  sqs:
+    queue-name: charge-due-events
+    dlq-name: charge-due-events-dlq
+  idempotency:
+    lease-seconds: 300
+    dedup-horizon-days: 14
+
+logging:
+  level:
+    com.finedge: INFO
