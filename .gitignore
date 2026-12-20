@@ -7,3 +7,18 @@ app.log
 app.pid
 mvn.log
 .localstack/
+
+# Local copies from engineering standards
+/.agents/
+/.claude/skills/
+/.claude/settings.json
+/.codex/hooks.json
+/.claude/agents/principal-engineer-reviewer.md
+/.codex/agents/principal-engineer-reviewer.toml
+/knowledge/
+/templates/
+/tools/
+/configs/checkstyle.xml
+/AGENTS.md
+/CLAUDE.md
+/REVIEW.md
